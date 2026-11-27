@@ -15,13 +15,13 @@ _IDEMPOTENCY_STORE: dict[str, dict[str, Any]] = {}
 
 
 def clear_idempotency_store() -> None:
-    """Clear all stored idempotency entries (intended for test isolation)."""
+    """Clear all stored idempotency entries."""
     with _IDEMPOTENCY_LOCK:
         _IDEMPOTENCY_STORE.clear()
 
 
 def _canonical_body_digest(request: Request) -> str:
-    """Compute a deterministic SHA-256 digest of the endpoint path and parsed JSON payload."""
+    """Return a SHA-256 digest of the request path and canonical JSON body."""
     payload = request.data if request.data is not None else {}
     canonical_json = json.dumps(
         {"path": request.path, "body": payload},
@@ -32,18 +32,31 @@ def _canonical_body_digest(request: Request) -> str:
     return hashlib.sha256(canonical_json.encode("utf-8")).hexdigest()
 
 
+def _replay_or_conflict(existing: dict[str, Any], body_digest: str) -> Response:
+    if existing["body"] != body_digest:
+        return error_response(
+            code="IDEMPOTENCY_CONFLICT",
+            message="Idempotency-Key was already used with a different request payload",
+            details=[
+                {
+                    "field": "Idempotency-Key",
+                    "issue": "cannot reuse key with a different request body",
+                }
+            ],
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        )
+    cached_resp = existing["response"]
+    return Response(
+        copy.deepcopy(cached_resp["data"]),
+        status=cached_resp["status"],
+    )
+
+
 def run_idempotent(
     request: Request,
     handler: Callable[[], Response],
 ) -> Response:
-    """
-    Execute `handler` with optional `Idempotency-Key` enforcement.
-
-    - Missing/blank header: runs `handler()` normally.
-    - Existing key + matching body hash: returns stored 2xx Response immediately.
-    - Existing key + different body hash: returns 422 IDEMPOTENCY_CONFLICT.
-    - New key: runs `handler()`, and caches the response ONLY if status is 2xx.
-    """
+    """Enforce optional Idempotency-Key semantics, caching only 2xx responses."""
     raw_key = request.headers.get("Idempotency-Key")
     key = raw_key.strip() if isinstance(raw_key, str) else ""
     if not key:
@@ -54,23 +67,7 @@ def run_idempotent(
     with _IDEMPOTENCY_LOCK:
         existing = _IDEMPOTENCY_STORE.get(key)
         if existing is not None:
-            if existing["body"] != body_digest:
-                return error_response(
-                    code="IDEMPOTENCY_CONFLICT",
-                    message="Idempotency-Key was already used with a different request payload",
-                    details=[
-                        {
-                            "field": "Idempotency-Key",
-                            "issue": "cannot reuse key with a different request body",
-                        }
-                    ],
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                )
-            cached_resp = existing["response"]
-            return Response(
-                copy.deepcopy(cached_resp["data"]),
-                status=cached_resp["status"],
-            )
+            return _replay_or_conflict(existing, body_digest)
 
     response = handler()
 
@@ -78,23 +75,7 @@ def run_idempotent(
         with _IDEMPOTENCY_LOCK:
             existing = _IDEMPOTENCY_STORE.get(key)
             if existing is not None:
-                if existing["body"] != body_digest:
-                    return error_response(
-                        code="IDEMPOTENCY_CONFLICT",
-                        message="Idempotency-Key was already used with a different request payload",
-                        details=[
-                            {
-                                "field": "Idempotency-Key",
-                                "issue": "cannot reuse key with a different request body",
-                            }
-                        ],
-                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    )
-                cached_resp = existing["response"]
-                return Response(
-                    copy.deepcopy(cached_resp["data"]),
-                    status=cached_resp["status"],
-                )
+                return _replay_or_conflict(existing, body_digest)
             _IDEMPOTENCY_STORE[key] = {
                 "body": body_digest,
                 "response": {

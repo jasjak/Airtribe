@@ -12,7 +12,7 @@ from .models import Task
 
 
 class TaskAPITestCase(APITestCase):
-    """Comprehensive integration tests running against Docker PostgreSQL."""
+    """Integration tests running against Docker PostgreSQL."""
 
     def setUp(self) -> None:
         clear_idempotency_store()
@@ -43,9 +43,6 @@ class TaskAPITestCase(APITestCase):
             self.assertEqual(error["code"], expected_code)
         return error
 
-    # ------------------------------------------------------------------
-    # 1. CRUD & Error Shape
-    # ------------------------------------------------------------------
     def test_crud_lifecycle(self) -> None:
         create_resp = self.client.post(
             "/api/tasks/",
@@ -68,17 +65,14 @@ class TaskAPITestCase(APITestCase):
         self.assertEqual(created["recurrence"], "weekly")
         self.assertEqual(created["subtasks"], [])
 
-        # Retrieve
         get_resp = self.client.get(f"/api/tasks/{task_id}/")
         self.assertEqual(get_resp.status_code, status.HTTP_200_OK)
         self.assertEqual(get_resp.json()["id"], task_id)
 
-        # List
         list_resp = self.client.get("/api/tasks/")
         self.assertEqual(list_resp.status_code, status.HTTP_200_OK)
         self.assertEqual(list_resp.json()["count"], 1)
 
-        # Partial update (PATCH)
         patch_resp = self.client.patch(
             f"/api/tasks/{task_id}/",
             {"completed": True, "priority": "low"},
@@ -88,7 +82,6 @@ class TaskAPITestCase(APITestCase):
         self.assertTrue(patch_resp.json()["completed"])
         self.assertEqual(patch_resp.json()["priority"], "low")
 
-        # Full update (PUT)
         put_resp = self.client.put(
             f"/api/tasks/{task_id}/",
             {
@@ -105,7 +98,6 @@ class TaskAPITestCase(APITestCase):
         self.assertEqual(put_resp.json()["title"], "Updated demo")
         self.assertIsNone(put_resp.json()["due_date"])
 
-        # Delete
         del_resp = self.client.delete(f"/api/tasks/{task_id}/")
         self.assertEqual(del_resp.status_code, status.HTTP_204_NO_CONTENT)
         self.assertEqual(Task.objects.count(), 0)
@@ -117,6 +109,7 @@ class TaskAPITestCase(APITestCase):
             ("patch", "/api/tasks/999999/"),
             ("delete", "/api/tasks/999999/"),
             ("get", "/api/tasks/abc/"),
+            ("get", "/api/tasks/99999999999999999999999999/"),
             ("get", "/api/tasks/999999/subtasks/"),
             ("post", "/api/tasks/999999/subtasks/"),
             ("post", "/api/tasks/999999/breakdown/"),
@@ -128,9 +121,6 @@ class TaskAPITestCase(APITestCase):
             )
             self.assertErrorShape(resp, status.HTTP_404_NOT_FOUND, "NOT_FOUND")
 
-    # ------------------------------------------------------------------
-    # 2. Strict Validation Corner Cases
-    # ------------------------------------------------------------------
     def test_empty_and_whitespace_title_and_description_rejected(self) -> None:
         for payload in [
             {"title": "", "description": "Valid"},
@@ -139,6 +129,8 @@ class TaskAPITestCase(APITestCase):
             {"title": "Valid", "description": "   "},
             {"description": "Missing title"},
             {"title": "Missing description"},
+            {"title": 123, "description": "Non-string title"},
+            {"title": "Valid", "description": ["not", "a", "string"]},
         ]:
             resp = self.client.post("/api/tasks/", payload, format="json")
             self.assertErrorShape(resp, status.HTTP_400_BAD_REQUEST, "VALIDATION_ERROR")
@@ -152,7 +144,7 @@ class TaskAPITestCase(APITestCase):
         self.assertErrorShape(patch_resp, status.HTTP_400_BAD_REQUEST, "VALIDATION_ERROR")
 
     def test_non_boolean_completed_rejected(self) -> None:
-        for bad_completed in ["abc", 2, 1, 0, "true", "false", None]:
+        for bad_completed in ["abc", 2, 1, 0, "true", "false", None, []]:
             resp = self.client.post(
                 "/api/tasks/",
                 {
@@ -168,7 +160,15 @@ class TaskAPITestCase(APITestCase):
             self.assertTrue(any(d["field"] == "completed" for d in error["details"]))
 
     def test_impossible_and_malformed_due_dates_rejected(self) -> None:
-        for bad_date in ["2026-02-30", "2026-13-01", "2026/02/15", "15-02-2026", "not-a-date", 123]:
+        for bad_date in [
+            "2026-02-30",
+            "2026-02-29",
+            "2026-13-01",
+            "2026/02/15",
+            "15-02-2026",
+            "not-a-date",
+            123,
+        ]:
             resp = self.client.post(
                 "/api/tasks/",
                 {
@@ -182,6 +182,17 @@ class TaskAPITestCase(APITestCase):
                 resp, status.HTTP_400_BAD_REQUEST, "VALIDATION_ERROR"
             )
             self.assertTrue(any(d["field"] == "due_date" for d in error["details"]))
+
+        leap_resp = self.client.post(
+            "/api/tasks/",
+            {
+                "title": "Leap day check",
+                "description": "2024 is a valid leap year",
+                "due_date": "2024-02-29",
+            },
+            format="json",
+        )
+        self.assertEqual(leap_resp.status_code, status.HTTP_201_CREATED)
 
     def test_invalid_priority_rejected(self) -> None:
         for bad_priority in ["urgent", "HIGH", "critical", 1, None]:
@@ -199,17 +210,18 @@ class TaskAPITestCase(APITestCase):
             )
             self.assertTrue(any(d["field"] == "priority" for d in error["details"]))
 
-    def test_malformed_json_body_returns_standard_400(self) -> None:
-        resp = self.client.post(
+    def test_malformed_and_non_dict_json_bodies_return_standard_400(self) -> None:
+        malformed = self.client.post(
             "/api/tasks/",
             data="{bad json",
             content_type="application/json",
         )
-        self.assertErrorShape(resp, status.HTTP_400_BAD_REQUEST, "INVALID_JSON")
+        self.assertErrorShape(malformed, status.HTTP_400_BAD_REQUEST, "INVALID_JSON")
 
-    # ------------------------------------------------------------------
-    # 3. Natural-Language Task Creation (POST /api/tasks/from-text/)
-    # ------------------------------------------------------------------
+        for url in ["/api/tasks/", "/api/tasks/from-text/"]:
+            list_body = self.client.post(url, data=["unexpected"], format="json")
+            self.assertErrorShape(list_body, status.HTTP_400_BAD_REQUEST, "VALIDATION_ERROR")
+
     def test_from_text_tomorrow_today_and_recurring_ordinal(self) -> None:
         today = timezone.localdate()
 
@@ -245,6 +257,18 @@ class TaskAPITestCase(APITestCase):
         self.assertEqual(parsed_1st["recurrence"], "monthly")
         self.assertEqual(parsed_1st["title"], "Pay rent")
 
+        parsed_same_day = ai.parse_task_text(
+            "Pay rent on the 1st of every month",
+            today=date(2026, 12, 1),
+        )
+        self.assertEqual(parsed_same_day["due_date"], "2026-12-01")
+
+        parsed_31st = ai.parse_task_text("Close ledger on the 31st", today=fixed_today)
+        self.assertEqual(parsed_31st["due_date"], "2026-12-31")
+
+        parsed_invalid_ordinal = ai.parse_task_text("Ignore 35th ordinal", today=fixed_today)
+        self.assertIsNone(parsed_invalid_ordinal["due_date"])
+
         parsed_28th = ai.parse_task_text("Submit invoice on the 28th", today=fixed_today)
         self.assertEqual(parsed_28th["due_date"], "2026-11-28")
 
@@ -254,6 +278,9 @@ class TaskAPITestCase(APITestCase):
 
         parsed_daily = ai.parse_task_text("Run backups every day", today=fixed_today)
         self.assertEqual(parsed_daily["recurrence"], "daily")
+
+        parsed_yearly = ai.parse_task_text("Renew domain every year", today=fixed_today)
+        self.assertEqual(parsed_yearly["recurrence"], "yearly")
 
     def test_from_text_invalid_input_returns_400(self) -> None:
         for bad_payload in [{}, {"text": ""}, {"text": "   "}, {"text": 123}]:
@@ -302,13 +329,10 @@ class TaskAPITestCase(APITestCase):
         )
         self.assertErrorShape(resp, status.HTTP_503_SERVICE_UNAVAILABLE, "LLM_UNAVAILABLE")
 
-    # ------------------------------------------------------------------
-    # 4. Subtasks & Breakdown Endpoints
-    # ------------------------------------------------------------------
     def test_subtasks_crud_depth_guard_and_cascade_delete(self) -> None:
         parent = Task.objects.create(title="Launch v1", description="Ship initial API")
+        other_root = Task.objects.create(title="Other root", description="Another parent")
 
-        # Create subtask
         sub_resp = self.client.post(
             f"/api/tasks/{parent.id}/subtasks/",
             {"title": "Write docs", "description": "Add OpenAPI spec", "priority": "high"},
@@ -318,13 +342,11 @@ class TaskAPITestCase(APITestCase):
         subtask_id = sub_resp.json()["id"]
         self.assertEqual(sub_resp.json()["parent"], parent.id)
 
-        # List subtasks
         list_sub_resp = self.client.get(f"/api/tasks/{parent.id}/subtasks/")
         self.assertEqual(list_sub_resp.status_code, status.HTTP_200_OK)
         self.assertEqual(len(list_sub_resp.json()), 1)
         self.assertEqual(list_sub_resp.json()[0]["id"], subtask_id)
 
-        # Block subtask of a subtask via /subtasks/ and /breakdown/ and POST /tasks/
         nested_resp = self.client.post(
             f"/api/tasks/{subtask_id}/subtasks/",
             {"title": "Nested", "description": "Should fail"},
@@ -348,10 +370,20 @@ class TaskAPITestCase(APITestCase):
             nested_direct, status.HTTP_400_BAD_REQUEST, "VALIDATION_ERROR"
         )
 
-        # Cascade delete parent in Postgres
+        reparent_resp = self.client.patch(
+            f"/api/tasks/{parent.id}/",
+            {"parent": other_root.id},
+            format="json",
+        )
+        self.assertErrorShape(
+            reparent_resp, status.HTTP_400_BAD_REQUEST, "VALIDATION_ERROR"
+        )
+
         del_resp = self.client.delete(f"/api/tasks/{parent.id}/")
         self.assertEqual(del_resp.status_code, status.HTTP_204_NO_CONTENT)
-        self.assertEqual(Task.objects.count(), 0)
+        self.assertFalse(Task.objects.filter(id=parent.id).exists())
+        self.assertFalse(Task.objects.filter(id=subtask_id).exists())
+        self.assertTrue(Task.objects.filter(id=other_root.id).exists())
 
     def test_breakdown_conjunctions_and_templates(self) -> None:
         conj_task = Task.objects.create(
@@ -391,11 +423,7 @@ class TaskAPITestCase(APITestCase):
         self.assertErrorShape(resp, status.HTTP_502_BAD_GATEWAY, "AI_OUTPUT_INVALID")
         self.assertEqual(parent.subtasks.count(), 0)
 
-    # ------------------------------------------------------------------
-    # 5. Idempotency (Idempotency-Key)
-    # ------------------------------------------------------------------
     def test_idempotency_create_replay_conflict_and_failed_request_not_cached(self) -> None:
-        # 1. Failed request with key should NOT be cached
         bad_resp = self.client.post(
             "/api/tasks/",
             {"title": "", "description": "Invalid"},
@@ -404,7 +432,6 @@ class TaskAPITestCase(APITestCase):
         )
         self.assertErrorShape(bad_resp, status.HTTP_400_BAD_REQUEST, "VALIDATION_ERROR")
 
-        # 2. Corrected retry with same key succeeds
         payload = {"title": "Idempotent task", "description": "Created once"}
         resp1 = self.client.post(
             "/api/tasks/",
@@ -414,7 +441,6 @@ class TaskAPITestCase(APITestCase):
         )
         self.assertEqual(resp1.status_code, status.HTTP_201_CREATED)
 
-        # 3. Duplicate retry returns exact stored response without creating a second row
         resp2 = self.client.post(
             "/api/tasks/",
             {"description": "Created once", "title": "Idempotent task"},
@@ -425,7 +451,6 @@ class TaskAPITestCase(APITestCase):
         self.assertEqual(resp1.json(), resp2.json())
         self.assertEqual(Task.objects.count(), 1)
 
-        # 4. Same key + different body returns 422
         conflict_resp = self.client.post(
             "/api/tasks/",
             {"title": "Different task", "description": "Different body"},
@@ -505,9 +530,6 @@ class TaskAPITestCase(APITestCase):
             "IDEMPOTENCY_CONFLICT",
         )
 
-    # ------------------------------------------------------------------
-    # 6. Filtering, Search, Ordering & Pagination
-    # ------------------------------------------------------------------
     def test_combined_filtering_search_ordering_and_pagination(self) -> None:
         target_date = date(2026, 12, 10)
         matching_ids = []
@@ -521,7 +543,6 @@ class TaskAPITestCase(APITestCase):
             )
             matching_ids.append(t.id)
 
-        # Non-matching tasks across each dimension
         Task.objects.create(
             title="Invoice completed",
             description="Quarterly billing audit",
@@ -569,7 +590,6 @@ class TaskAPITestCase(APITestCase):
         self.assertIsNotNone(body["next"])
         self.assertIsNotNone(body["previous"])
         returned_ids = [item["id"] for item in body["results"]]
-        # Descending order of [0, 1, 2, 3, 4] -> page 1: [4, 3], page 2: [2, 1]
         self.assertEqual(returned_ids, [matching_ids[2], matching_ids[1]])
 
     def test_parent_filter_and_query_count_bounded(self) -> None:
@@ -584,7 +604,6 @@ class TaskAPITestCase(APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(resp.json()["count"], 4)
 
-        # Ensure select_related + prefetch_related keeps list queries constant (no N+1)
         with self.assertNumQueries(3):
             list_resp = self.client.get("/api/tasks/", {"page_size": 10})
         self.assertEqual(list_resp.status_code, status.HTTP_200_OK)
@@ -592,9 +611,13 @@ class TaskAPITestCase(APITestCase):
     def test_invalid_filter_and_out_of_range_page_return_standard_errors(self) -> None:
         Task.objects.create(title="One", description="Only task")
 
-        bad_filter = self.client.get("/api/tasks/", {"priority": "invalid"})
-        self.assertErrorShape(bad_filter, status.HTTP_400_BAD_REQUEST, "VALIDATION_ERROR")
+        for query in [
+            {"priority": "invalid"},
+            {"due_date": "2026-02-30"},
+        ]:
+            bad_filter = self.client.get("/api/tasks/", query)
+            self.assertErrorShape(bad_filter, status.HTTP_400_BAD_REQUEST, "VALIDATION_ERROR")
 
-        bad_page = self.client.get("/api/tasks/", {"page": 999})
-        self.assertErrorShape(bad_page, status.HTTP_404_NOT_FOUND, "NOT_FOUND")
-
+        for page_val in [999, "abc"]:
+            bad_page = self.client.get("/api/tasks/", {"page": page_val})
+            self.assertErrorShape(bad_page, status.HTTP_404_NOT_FOUND, "NOT_FOUND")

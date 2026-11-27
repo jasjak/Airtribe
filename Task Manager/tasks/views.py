@@ -1,4 +1,4 @@
-from django.db import transaction
+from django.db import DataError, transaction
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.request import Request
@@ -27,7 +27,7 @@ class TaskViewSet(viewsets.ModelViewSet):
         try:
             task = self.get_queryset().get(pk=pk)
             return task, None
-        except (Task.DoesNotExist, ValueError, TypeError):
+        except (Task.DoesNotExist, ValueError, TypeError, DataError):
             return None, error_response(
                 code="NOT_FOUND",
                 message="Task not found",

@@ -97,41 +97,32 @@ def _clean_title(raw_text: str, spans_to_strip: list[re.Pattern[str]]) -> str:
 
 
 def _parse_with_llm(text: str, base_date: date, api_key: str) -> dict[str, Any]:
-    """
-    Swappable LLM adapter hook.
-
-    In v1, rule-based parsing handles natural-language inputs offline. When a production
-    LLM client is plugged in here, it will receive `text`, `base_date`, and `api_key`
-    and return the exact same dictionary contract.
-    """
+    """Placeholder adapter for swapping in an external LLM parser."""
     raise AIParserError(
-        "LLM provider integration is not implemented in this offline build; set USE_LLM=False."
+        "LLM provider integration is not implemented; set USE_LLM=False to use rule-based parsing."
     )
 
 
 def _parse_rule_based(text: str, base_date: date) -> dict[str, Any]:
-    """Parse natural-language task text into structured task fields using deterministic rules."""
+    """Parse natural-language task text into structured task fields."""
     cleaned_text = text.strip()
     due_date_value: date | None = None
     recurrence: str | None = None
     priority: str = Task.PRIORITY_MEDIUM
     patterns_to_strip: list[re.Pattern[str]] = []
 
-    # 1. Recurrence detection
     for pattern, cadence in _RECURRENCE_PATTERNS:
         if pattern.search(cleaned_text):
             recurrence = cadence
             patterns_to_strip.append(pattern)
             break
 
-    # 2. Priority detection
     for pattern, prio in _PRIORITY_PATTERNS:
         if pattern.search(cleaned_text):
             priority = prio
             patterns_to_strip.append(pattern)
             break
 
-    # 3. Date detection (explicit ISO date -> relative keywords -> ordinal day of month)
     iso_match = _ISO_DATE_RE.search(cleaned_text)
     if iso_match:
         try:
