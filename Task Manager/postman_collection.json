@@ -1,0 +1,437 @@
+{
+  "info": {
+    "name": "Task Manager REST API",
+    "_postman_id": "f4c9c3a8-7d6b-4f8e-9b2d-1a2b3c4d5e6f",
+    "description": "Complete Echo API / Postman v2.1 collection for the Django + DRF Task Manager REST API backed by Docker PostgreSQL, covering CRUD, natural-language task parsing, subtasks/breakdown, idempotency, filtering/pagination, and validation edge cases.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8000"
+    },
+    {
+      "key": "taskId",
+      "value": "1"
+    },
+    {
+      "key": "subtaskId",
+      "value": "2"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Tasks CRUD",
+      "item": [
+        {
+          "name": "Create Task (POST /api/tasks/)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Prepare Q4 architecture review\",\n  \"description\": \"Compile service metrics and capacity projections\",\n  \"completed\": false,\n  \"due_date\": \"2026-12-15\",\n  \"priority\": \"high\",\n  \"recurrence\": \"monthly\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tasks", ""]
+            }
+          }
+        },
+        {
+          "name": "List Tasks (GET /api/tasks/)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tasks", ""]
+            }
+          }
+        },
+        {
+          "name": "Retrieve Task (GET /api/tasks/{id}/)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/{{taskId}}/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tasks", "{{taskId}}", ""]
+            }
+          }
+        },
+        {
+          "name": "Full Update Task (PUT /api/tasks/{id}/)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Prepare Q4 architecture review (final)\",\n  \"description\": \"Include database index benchmarks\",\n  \"completed\": false,\n  \"due_date\": \"2026-12-18\",\n  \"priority\": \"medium\",\n  \"recurrence\": null\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/{{taskId}}/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tasks", "{{taskId}}", ""]
+            }
+          }
+        },
+        {
+          "name": "Partial Update Task (PATCH /api/tasks/{id}/)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"completed\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/{{taskId}}/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tasks", "{{taskId}}", ""]
+            }
+          }
+        },
+        {
+          "name": "Delete Task (DELETE /api/tasks/{id}/)",
+          "request": {
+            "method": "DELETE",
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/{{taskId}}/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tasks", "{{taskId}}", ""]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Natural-Language Task Creation",
+      "item": [
+        {
+          "name": "From Text - Tomorrow",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Buy groceries tomorrow\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/from-text/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tasks", "from-text", ""]
+            }
+          }
+        },
+        {
+          "name": "From Text - Monthly Ordinal (1st of every month)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Remind me to pay rent on the 1st of every month\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/from-text/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tasks", "from-text", ""]
+            }
+          }
+        },
+        {
+          "name": "From Text - Urgent Today",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Urgent: rotate staging TLS certificate today\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/from-text/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tasks", "from-text", ""]
+            }
+          }
+        },
+        {
+          "name": "From Text - Empty Input (400 Error)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"   \"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/from-text/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tasks", "from-text", ""]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Subtasks & Breakdown",
+      "item": [
+        {
+          "name": "List Subtasks (GET /api/tasks/{id}/subtasks/)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/{{taskId}}/subtasks/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tasks", "{{taskId}}", "subtasks", ""]
+            }
+          }
+        },
+        {
+          "name": "Create Subtask (POST /api/tasks/{id}/subtasks/)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Draft OpenAPI schema\",\n  \"description\": \"Document all endpoints and error schemas\",\n  \"priority\": \"high\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/{{taskId}}/subtasks/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tasks", "{{taskId}}", "subtasks", ""]
+            }
+          }
+        },
+        {
+          "name": "Auto-Breakdown Task (POST /api/tasks/{id}/breakdown/)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/{{taskId}}/breakdown/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tasks", "{{taskId}}", "breakdown", ""]
+            }
+          }
+        },
+        {
+          "name": "Subtask of a Subtask Blocked (400 Error)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Nested level 2\",\n  \"description\": \"Must be rejected\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/{{subtaskId}}/subtasks/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tasks", "{{subtaskId}}", "subtasks", ""]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Idempotency (Idempotency-Key)",
+      "item": [
+        {
+          "name": "Idempotent Create - Initial Request (201)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "demo-idem-key-001" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Idempotent billing export\",\n  \"description\": \"Run once even across network retries\",\n  \"priority\": \"high\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tasks", ""]
+            }
+          }
+        },
+        {
+          "name": "Idempotent Create - Safe Replay (201, no duplicate)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "demo-idem-key-001" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Idempotent billing export\",\n  \"description\": \"Run once even across network retries\",\n  \"priority\": \"high\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tasks", ""]
+            }
+          }
+        },
+        {
+          "name": "Idempotent Create - Different Payload Conflict (422)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "demo-idem-key-001" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Different payload with reused key\",\n  \"description\": \"Should trigger 422 IDEMPOTENCY_CONFLICT\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tasks", ""]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Filtering, Search, Ordering & Pagination",
+      "item": [
+        {
+          "name": "Combined Filter + Search + Ordering + Pagination",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/?completed=false&priority=high&search=review&ordering=-created_at&page=1&page_size=5",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tasks", ""],
+              "query": [
+                { "key": "completed", "value": "false" },
+                { "key": "priority", "value": "high" },
+                { "key": "search", "value": "review" },
+                { "key": "ordering", "value": "-created_at" },
+                { "key": "page", "value": "1" },
+                { "key": "page_size", "value": "5" }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Validation & Error Edge Cases",
+      "item": [
+        {
+          "name": "Whitespace Title (400 VALIDATION_ERROR)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"   \",\n  \"description\": \"Valid description\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tasks", ""]
+            }
+          }
+        },
+        {
+          "name": "Non-Boolean Completed (400 VALIDATION_ERROR)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Strict boolean test\",\n  \"description\": \"Reject non-boolean completed\",\n  \"completed\": 2\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tasks", ""]
+            }
+          }
+        },
+        {
+          "name": "Impossible Date 2026-02-30 (400 VALIDATION_ERROR)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Calendar validation\",\n  \"description\": \"February 30 does not exist\",\n  \"due_date\": \"2026-02-30\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tasks", ""]
+            }
+          }
+        },
+        {
+          "name": "Invalid Priority (400 VALIDATION_ERROR)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Priority validation\",\n  \"description\": \"Only low, medium, high allowed\",\n  \"priority\": \"urgent\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tasks", ""]
+            }
+          }
+        },
+        {
+          "name": "Missing Task ID (404 NOT_FOUND)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/999999/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tasks", "999999", ""]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

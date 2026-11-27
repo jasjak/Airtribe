@@ -1,0 +1,541 @@
+openapi: 3.0.3
+info:
+  title: Task Manager REST API
+  version: 1.0.0
+  description: >
+    Production-grade Django + Django REST Framework API backed by PostgreSQL for
+    task management, natural-language task creation, single-level subtasks and
+    automated breakdowns, idempotent retries, and indexed filtering/pagination.
+servers:
+  - url: http://127.0.0.1:8000
+    description: Local Django development server
+
+tags:
+  - name: Tasks
+    description: Core task CRUD, filtering, search, ordering, and pagination
+  - name: Natural Language
+    description: Natural-language task creation via swappable parser / optional LLM
+  - name: Subtasks
+    description: Single-level subtask management and automated task breakdown
+
+paths:
+  /api/tasks/:
+    get:
+      tags: [Tasks]
+      summary: List tasks with filtering, search, ordering, and pagination
+      parameters:
+        - name: completed
+          in: query
+          schema:
+            type: boolean
+          description: Filter by completion status
+        - name: priority
+          in: query
+          schema:
+            type: string
+            enum: [low, medium, high]
+          description: Filter by priority level
+        - name: due_date
+          in: query
+          schema:
+            type: string
+            format: date
+          description: Filter by exact due date (YYYY-MM-DD)
+        - name: parent
+          in: query
+          schema:
+            type: integer
+          description: Filter subtasks belonging to a specific parent task ID
+        - name: search
+          in: query
+          schema:
+            type: string
+          description: Case-insensitive substring search across title and description
+        - name: ordering
+          in: query
+          schema:
+            type: string
+            enum:
+              - created_at
+              - -created_at
+              - due_date
+              - -due_date
+              - priority
+              - -priority
+              - id
+              - -id
+          description: Sort field (prefix with '-' for descending)
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: page_size
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 10
+      responses:
+        "200":
+          description: Paginated list of tasks
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedTaskList"
+        "400":
+          description: Invalid filter parameter
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Requested page out of range
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+    post:
+      tags: [Tasks]
+      summary: Create a new task
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TaskCreateInput"
+      responses:
+        "201":
+          description: Task created (or replayed from Idempotency-Key)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          description: Validation or JSON parse error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Idempotency-Key reused with a different request payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/tasks/{id}/:
+    parameters:
+      - $ref: "#/components/parameters/TaskIdPath"
+
+    get:
+      tags: [Tasks]
+      summary: Retrieve a single task by ID
+      responses:
+        "200":
+          description: Task details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+    put:
+      tags: [Tasks]
+      summary: Replace a task (full update)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TaskCreateInput"
+      responses:
+        "200":
+          description: Task updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+    patch:
+      tags: [Tasks]
+      summary: Partially update a task
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TaskPatchInput"
+      responses:
+        "200":
+          description: Task partially updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+    delete:
+      tags: [Tasks]
+      summary: Delete a task (cascade-deletes all subtasks in PostgreSQL)
+      responses:
+        "204":
+          description: Task deleted
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+  /api/tasks/from-text/:
+    post:
+      tags: [Natural Language]
+      summary: Create a task from natural-language text
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FromTextInput"
+            example:
+              text: Remind me to pay rent on the 1st of every month
+      responses:
+        "201":
+          description: Parsed and validated task created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "422":
+          description: Idempotency-Key reused with a different request payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "502":
+          description: Parser failed or returned output that failed TaskSerializer validation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: LLM mode enabled or requested while LLM_API_KEY is missing or empty
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/tasks/{id}/subtasks/:
+    parameters:
+      - $ref: "#/components/parameters/TaskIdPath"
+
+    get:
+      tags: [Subtasks]
+      summary: List all subtasks of a parent task
+      responses:
+        "200":
+          description: List of subtasks
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Task"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+    post:
+      tags: [Subtasks]
+      summary: Create a subtask under a parent task (max 1 nesting level)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TaskCreateInput"
+      responses:
+        "201":
+          description: Subtask created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          description: Validation failed or target task is already a subtask
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+  /api/tasks/{id}/breakdown/:
+    parameters:
+      - $ref: "#/components/parameters/TaskIdPath"
+
+    post:
+      tags: [Subtasks]
+      summary: Atomically break a parent task into multiple subtasks
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+            example: {}
+      responses:
+        "201":
+          description: Subtasks validated and created atomically
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BreakdownResponse"
+        "400":
+          description: Target task is already a subtask
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          description: Idempotency-Key reused with a different request payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "502":
+          description: Breakdown generator failed or produced invalid subtask data (zero rows saved)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+components:
+  parameters:
+    TaskIdPath:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+      description: Task primary key ID
+    IdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema:
+        type: string
+      description: Optional idempotency key for safe retries on POST creation/breakdown requests
+
+  responses:
+    NotFoundError:
+      description: Task not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: NOT_FOUND
+              message: Task not found
+              details:
+                - field: id
+                  issue: "Task with id '999' was not found"
+    ValidationError:
+      description: Validation failed
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: Validation failed
+              details:
+                - field: title
+                  issue: must not be empty
+
+  schemas:
+    SubtaskSummary:
+      type: object
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+          maxLength: 255
+        description:
+          type: string
+        completed:
+          type: boolean
+        due_date:
+          type: string
+          format: date
+          nullable: true
+        priority:
+          type: string
+          enum: [low, medium, high]
+        recurrence:
+          type: string
+          maxLength: 50
+          nullable: true
+        parent:
+          type: integer
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    Task:
+      allOf:
+        - $ref: "#/components/schemas/SubtaskSummary"
+        - type: object
+          properties:
+            subtasks:
+              type: array
+              items:
+                $ref: "#/components/schemas/SubtaskSummary"
+
+    TaskCreateInput:
+      type: object
+      required: [title, description]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 255
+        description:
+          type: string
+          minLength: 1
+        completed:
+          type: boolean
+          default: false
+        due_date:
+          type: string
+          format: date
+          nullable: true
+        priority:
+          type: string
+          enum: [low, medium, high]
+          default: medium
+        recurrence:
+          type: string
+          maxLength: 50
+          nullable: true
+        parent:
+          type: integer
+          nullable: true
+
+    TaskPatchInput:
+      type: object
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 255
+        description:
+          type: string
+          minLength: 1
+        completed:
+          type: boolean
+        due_date:
+          type: string
+          format: date
+          nullable: true
+        priority:
+          type: string
+          enum: [low, medium, high]
+        recurrence:
+          type: string
+          maxLength: 50
+          nullable: true
+        parent:
+          type: integer
+          nullable: true
+
+    FromTextInput:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+          minLength: 1
+        use_llm:
+          type: boolean
+          default: false
+
+    PaginatedTaskList:
+      type: object
+      properties:
+        count:
+          type: integer
+        next:
+          type: string
+          nullable: true
+        previous:
+          type: string
+          nullable: true
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/Task"
+
+    BreakdownResponse:
+      type: object
+      properties:
+        parent_id:
+          type: integer
+        subtasks:
+          type: array
+          items:
+            $ref: "#/components/schemas/Task"
+
+    ErrorDetail:
+      type: object
+      required: [field, issue]
+      properties:
+        field:
+          type: string
+        issue:
+          type: string
+
+    ErrorBody:
+      type: object
+      required: [code, message, details]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details:
+          type: array
+          items:
+            $ref: "#/components/schemas/ErrorDetail"
+
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorBody"
