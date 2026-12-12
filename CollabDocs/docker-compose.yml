@@ -1,0 +1,22 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: collabdocs_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-collabdocs_db}
+      POSTGRES_USER: ${DB_USER:-collabdocs_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-collabdocs_pass}
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - collabdocs_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-collabdocs_user} -d ${DB_NAME:-collabdocs_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+volumes:
+  collabdocs_pgdata:
