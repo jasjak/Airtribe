@@ -1,0 +1,533 @@
+{
+  "info": {
+    "_postman_id": "7b9a8e12-4c3d-4a56-9f1e-1234567890ab",
+    "name": "TeamBoard API",
+    "description": "Complete 11-scenario Postman Collection v2.1 for the TeamBoard B2B Knowledge Base backend.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://127.0.0.1:8000",
+      "type": "string"
+    },
+    {
+      "key": "access_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "admin_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "api_key",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Register a new company",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 201 Created', function () {",
+              "    pm.response.to.have.status(201);",
+              "});",
+              "pm.test('Response contains username, company_name, api_key, and access', function () {",
+              "    const json = pm.response.json();",
+              "    pm.expect(json.username).to.eql('acmecorp');",
+              "    pm.expect(json.company_name).to.eql('Acme Corp');",
+              "    pm.expect(json.api_key).to.be.a('string').and.not.be.empty;",
+              "    pm.expect(json.access).to.be.a('string').and.not.be.empty;",
+              "    pm.collectionVariables.set('access_token', json.access);",
+              "    pm.collectionVariables.set('api_key', json.api_key);",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"acmecorp\",\n  \"password\": \"securepass123\",\n  \"company_name\": \"Acme Corp\",\n  \"email\": \"dev@acmecorp.com\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/auth/register/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "register",
+            ""
+          ]
+        }
+      }
+    },
+    {
+      "name": "2. Register with duplicate username",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 400 Bad Request', function () {",
+              "    pm.response.to.have.status(400);",
+              "});",
+              "pm.test('Error mentions username', function () {",
+              "    const json = pm.response.json();",
+              "    pm.expect(json).to.have.property('username');",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"acmecorp\",\n  \"password\": \"securepass123\",\n  \"company_name\": \"Acme Corp\",\n  \"email\": \"dev@acmecorp.com\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/auth/register/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "register",
+            ""
+          ]
+        }
+      }
+    },
+    {
+      "name": "3. Login with valid credentials",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200 OK', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Response contains access token, company_name, and api_key', function () {",
+              "    const json = pm.response.json();",
+              "    pm.expect(json.access).to.be.a('string').and.not.be.empty;",
+              "    pm.expect(json.company_name).to.eql('Acme Corp');",
+              "    pm.expect(json.api_key).to.be.a('string').and.not.be.empty;",
+              "    pm.collectionVariables.set('access_token', json.access);",
+              "    pm.collectionVariables.set('api_key', json.api_key);",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"acmecorp\",\n  \"password\": \"securepass123\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/auth/login/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "login",
+            ""
+          ]
+        }
+      }
+    },
+    {
+      "name": "4. Login with wrong password",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 401 Unauthorized', function () {",
+              "    pm.response.to.have.status(401);",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"acmecorp\",\n  \"password\": \"wrongpassword\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/auth/login/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "login",
+            ""
+          ]
+        }
+      }
+    },
+    {
+      "name": "5. Query KB - no token",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 401 Unauthorized', function () {",
+              "    pm.response.to.have.status(401);",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"search\": \"select_related\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/kb/query/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "kb",
+            "query",
+            ""
+          ]
+        }
+      }
+    },
+    {
+      "name": "6. Query KB - valid token, keyword with results",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200 OK', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Returns matching KB entries', function () {",
+              "    const json = pm.response.json();",
+              "    pm.expect(json.search).to.eql('select_related');",
+              "    pm.expect(json.count).to.be.above(0);",
+              "    pm.expect(json.results).to.be.an('array').that.is.not.empty;",
+              "    pm.expect(json.results[0]).to.have.all.keys('id', 'question', 'answer', 'category');",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{access_token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"search\": \"select_related\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/kb/query/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "kb",
+            "query",
+            ""
+          ]
+        }
+      }
+    },
+    {
+      "name": "7. Query KB - valid token, no matching results",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200 OK', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Returns empty list and count 0 (still logged to QueryLog)', function () {",
+              "    const json = pm.response.json();",
+              "    pm.expect(json.count).to.eql(0);",
+              "    pm.expect(json.results).to.be.an('array').that.is.empty;",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{access_token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"search\": \"nonexistent_keyword_xyz_999\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/kb/query/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "kb",
+            "query",
+            ""
+          ]
+        }
+      }
+    },
+    {
+      "name": "8. Query KB - missing search field",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 400 Bad Request', function () {",
+              "    pm.response.to.have.status(400);",
+              "});",
+              "pm.test('Validation error returned for search', function () {",
+              "    const json = pm.response.json();",
+              "    pm.expect(json).to.have.property('search');",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{access_token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/kb/query/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "kb",
+            "query",
+            ""
+          ]
+        }
+      }
+    },
+    {
+      "name": "9. Usage summary - CLIENT token",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 403 Forbidden for CLIENT role', function () {",
+              "    pm.response.to.have.status(403);",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{access_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/admin/usage-summary/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "usage-summary",
+            ""
+          ]
+        }
+      }
+    },
+    {
+      "name": "10. Usage summary - Admin token",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200 OK for ADMIN role', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Response contains total_queries, active_companies, and top_search_terms', function () {",
+              "    const json = pm.response.json();",
+              "    pm.expect(json).to.have.all.keys('total_queries', 'active_companies', 'top_search_terms');",
+              "    pm.expect(json.total_queries).to.be.a('number');",
+              "    pm.expect(json.active_companies).to.be.a('number');",
+              "    pm.expect(json.top_search_terms).to.be.an('array');",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{admin_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/admin/usage-summary/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "usage-summary",
+            ""
+          ]
+        }
+      }
+    },
+    {
+      "name": "11. Verify QueryLog created - check PGAdmin after scenarios 6 and 7",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200 OK', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Usage summary reflects logged hit + zero-hit queries (>= 2)', function () {",
+              "    const json = pm.response.json();",
+              "    pm.expect(json.total_queries).to.be.at.least(2);",
+              "    pm.expect(json.active_companies).to.be.at.least(1);",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{admin_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/admin/usage-summary/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "usage-summary",
+            ""
+          ]
+        },
+        "description": "PGAdmin / PostgreSQL Verification Note for Scenario 11:\n\nAfter running Scenarios 6 (hit) and 7 (zero-result query), open PGAdmin (http://localhost:5050 if running `docker compose --profile tools up -d`) or `psql`, connect to `teamboard_db`, and run:\n\n```sql\nSELECT ql.id,\n       c.company_name,\n       ql.search_term,\n       ql.results_count,\n       ql.queried_at\nFROM kb_querylog ql\nJOIN kb_company c ON c.id = ql.company_id\nORDER BY ql.queried_at DESC;\n```\n\nExpected rows:\n- `search_term = 'select_related'` with `results_count > 0`\n- `search_term = 'nonexistent_keyword_xyz_999'` with `results_count = 0`\n\nRunning this HTTP request with `admin_token` also confirms `total_queries >= 2` via the API."
+      }
+    }
+  ]
+}
