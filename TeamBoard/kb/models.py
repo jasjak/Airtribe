@@ -1,4 +1,5 @@
 from django.contrib.auth.models import User
+from django.contrib.postgres.indexes import GinIndex
 from django.db import models
 
 
@@ -41,6 +42,16 @@ class KBEntry(models.Model):
     class Meta:
         indexes = [
             models.Index(fields=['category'], name='kbentry_category_idx'),
+            GinIndex(
+                fields=['question'],
+                name='kbentry_question_trgm_idx',
+                opclasses=['gin_trgm_ops'],
+            ),
+            GinIndex(
+                fields=['answer'],
+                name='kbentry_answer_trgm_idx',
+                opclasses=['gin_trgm_ops'],
+            ),
         ]
 
     def __str__(self):

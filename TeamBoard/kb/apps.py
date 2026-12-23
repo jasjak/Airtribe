@@ -6,4 +6,4 @@ class KbConfig(AppConfig):
     name = 'kb'
 
     def ready(self):
-        import kb.signals  # noqa: F401
+        import kb.signals

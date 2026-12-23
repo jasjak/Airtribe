@@ -1,12 +1,15 @@
+import hashlib
 import json
 from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
-from django.core.management import call_command
+from django.core.cache import cache
+from django.core.management import CommandError, call_command
 from django.db import IntegrityError
 from django.test import TransactionTestCase
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
 from rest_framework_simplejwt.tokens import AccessToken
@@ -416,3 +419,129 @@ class IdempotencyAndAtomicityTests(TransactionTestCase):
                 self.client.post(self.query_url, {'search': 'select_related'}, format='json')
 
         self.assertEqual(QueryLog.objects.count(), 0)
+
+
+class HardeningExtensionsTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        call_command('seed_kb')
+        self.register_url = reverse('auth-register')
+        self.rotate_url = reverse('auth-rotate-api-key')
+        self.query_url = reverse('kb-query')
+
+        reg = self.client.post(
+            self.register_url,
+            {
+                'username': 'ext_co',
+                'password': 'securepass123',
+                'company_name': 'Ext Co',
+                'email': 'ext@co.com',
+            },
+            format='json',
+        )
+        self.token = reg.data['access']
+        self.api_key = reg.data['api_key']
+        self.company = Company.objects.get(user__username='ext_co')
+
+    def test_api_key_authentication_and_rotation(self):
+        res_ok = self.client.post(
+            self.query_url,
+            {'search': 'Django'},
+            format='json',
+            HTTP_X_API_KEY=self.api_key,
+        )
+        self.assertEqual(res_ok.status_code, status.HTTP_200_OK)
+        self.assertGreater(res_ok.data['count'], 0)
+
+        for bad_key in ['', '   ', 'nonexistent-key']:
+            res_bad = self.client.post(
+                self.query_url,
+                {'search': 'Django'},
+                format='json',
+                HTTP_X_API_KEY=bad_key,
+            )
+            self.assertEqual(res_bad.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {self.token}')
+        rot = self.client.post(self.rotate_url)
+        self.assertEqual(rot.status_code, status.HTTP_200_OK)
+        new_key = rot.data['api_key']
+        self.assertNotEqual(new_key, self.api_key)
+
+        self.client.credentials()
+        old_res = self.client.post(
+            self.query_url,
+            {'search': 'Django'},
+            format='json',
+            HTTP_X_API_KEY=self.api_key,
+        )
+        self.assertEqual(old_res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        new_res = self.client.post(
+            self.query_url,
+            {'search': 'Django'},
+            format='json',
+            HTTP_X_API_KEY=new_key,
+        )
+        self.assertEqual(new_res.status_code, status.HTTP_200_OK)
+
+    def test_query_optional_pagination_and_validation(self):
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {self.token}')
+        full = self.client.post(self.query_url, {'search': 'Django'}, format='json')
+        total = full.data['count']
+        self.assertGreaterEqual(total, 2)
+
+        paged = self.client.post(
+            f'{self.query_url}?limit=1&offset=1',
+            {'search': 'Django'},
+            format='json',
+        )
+        self.assertEqual(paged.status_code, status.HTTP_200_OK)
+        self.assertEqual(paged.data['count'], total)
+        self.assertEqual(len(paged.data['results']), 1)
+        self.assertEqual(paged.data['results'][0]['id'], full.data['results'][1]['id'])
+
+        for qs in ['?limit=0', '?limit=101', '?limit=abc', '?offset=-1', '?offset=xyz']:
+            bad = self.client.post(f'{self.query_url}{qs}', {'search': 'Django'}, format='json')
+            self.assertEqual(bad.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_rate_limiting_returns_429_when_exceeded(self):
+        from rest_framework.throttling import UserRateThrottle
+
+        cache.clear()
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {self.token}')
+        with patch.dict(UserRateThrottle.THROTTLE_RATES, {'user': '2/min'}):
+            r1 = self.client.post(self.query_url, {'search': 'Django'}, format='json')
+            r2 = self.client.post(self.query_url, {'search': 'Django'}, format='json')
+            r3 = self.client.post(self.query_url, {'search': 'Django'}, format='json')
+        self.assertEqual(r1.status_code, status.HTTP_200_OK)
+        self.assertEqual(r2.status_code, status.HTTP_200_OK)
+        self.assertEqual(r3.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+
+    def test_cleanup_idempotency_command(self):
+        old_rec = IdempotencyRecord.objects.create(
+            scope='company:1',
+            endpoint='/api/kb/query/',
+            idempotency_key='old-key',
+            request_hash='0' * 64,
+            status_code=200,
+            response_body={},
+        )
+        IdempotencyRecord.objects.filter(id=old_rec.id).update(
+            created_at=timezone.now() - timedelta(hours=30)
+        )
+        fresh_rec = IdempotencyRecord.objects.create(
+            scope='company:1',
+            endpoint='/api/kb/query/',
+            idempotency_key='fresh-key',
+            request_hash='1' * 64,
+            status_code=200,
+            response_body={},
+        )
+
+        call_command('cleanup_idempotency', hours=24)
+        self.assertFalse(IdempotencyRecord.objects.filter(id=old_rec.id).exists())
+        self.assertTrue(IdempotencyRecord.objects.filter(id=fresh_rec.id).exists())
+
+        with self.assertRaises(CommandError):
+            call_command('cleanup_idempotency', hours=0)

@@ -57,8 +57,17 @@ python manage.py test -v 2
 | :--- | :--- | :--- | :--- |
 | `/api/auth/register/` | `POST` | Public (`authentication_classes = []`, `permission_classes = []`) | Creates `User` inside `transaction.atomic()`, auto-creates `Company` + `api_key` via `post_save` signal, ignores any `role`/`is_staff` escalation, returns `201` with `api_key` & JWT `access`. |
 | `/api/auth/login/` | `POST` | Public (`authentication_classes = []`, `permission_classes = []`) | Authenticates via `authenticate()`, guards missing `Company`, returns `200` with JWT `access`, `company_name`, and `api_key`. |
-| `/api/kb/query/` | `POST` | JWT (`IsAuthenticated`) | Derives `company` strictly from `request.user.company`, searches `KBEntry` via `Q(question__icontains=...) \| Q(answer__icontains=...)`, and logs `QueryLog` inside `transaction.atomic()` even when `count == 0`. |
-| `/api/admin/usage-summary/` | `GET` | JWT + `IsAdminUser` | Checks `request.user.company.role == Company.Role.ADMIN` (never `is_staff` or `is_superuser`). Returns `total_queries`, `active_companies`, and top 5 `top_search_terms`. |
+| `/api/auth/rotate-api-key/` | `POST` | JWT or `X-API-Key` (`IsAuthenticated`) | Atomically generates and persists a new `api_key` for `request.user.company`. |
+| `/api/kb/query/` | `POST` | JWT or `X-API-Key` (`IsAuthenticated`) | Derives `company` strictly from `request.user.company`, searches `KBEntry` via `Q(question__icontains=...) \| Q(answer__icontains=...)` (with optional `?limit=&offset=` pagination), and logs `QueryLog` inside `transaction.atomic()` even when `count == 0`. |
+| `/api/admin/usage-summary/` | `GET` | JWT or `X-API-Key` + `IsAdminUser` | Checks `request.user.company.role == Company.Role.ADMIN` (never `is_staff` or `is_superuser`). Returns `total_queries`, `active_companies`, and top 5 `top_search_terms`. |
+
+---
+
+## Rate Limiting, API Key Auth & Idempotency Cleanup
+
+- **Dual Authentication:** Requests can authenticate with `Authorization: Bearer <jwt>` or `X-API-Key: <api_key>`, and keys can be rotated via `POST /api/auth/rotate-api-key/`.
+- **Rate Limiting:** DRF `AnonRateThrottle` (`60/min`) and `UserRateThrottle` (`120/min`) protect all endpoints against abuse.
+- **Idempotency TTL Cleanup:** Run `python manage.py cleanup_idempotency --hours 24` to purge expired `IdempotencyRecord` rows.
 
 ---
 
@@ -78,7 +87,7 @@ python manage.py test -v 2
 | :--- | :--- | :--- | :--- |
 | `POST /api/auth/register/` | $O(1)$ | $O(1)$ | Unique index lookups on `auth_user.username` and `kb_company.api_key`. |
 | `POST /api/auth/login/` | $O(1)$ | $O(1)$ | Indexed `username` lookup + PBKDF2 hash verification + `OneToOne` `company` lookup. |
-| `POST /api/kb/query/` | $O(N + K)$ | $O(K)$ | $N$ = `KBEntry` rows scanned by `icontains`, $K$ = matched rows. Materializes `list(queryset)` once inside `transaction.atomic()` so `len(entries)` avoids a separate `SELECT COUNT(*)`. At large scale, replace B-tree/sequential `icontains` scans with PostgreSQL `pg_trgm` GIN indexes or `SearchVectorField` full-text search. |
+| `POST /api/kb/query/` | $O(N + K)$ | $O(K)$ | $N$ = `KBEntry` rows, $K$ = matched rows. Backed by PostgreSQL `pg_trgm` GIN indexes (`kbentry_question_trgm_idx`, `kbentry_answer_trgm_idx`) to accelerate `icontains` queries, and materializes `list(queryset)` once inside `transaction.atomic()` so `len(entries)` avoids a separate `SELECT COUNT(*)`. |
 | `GET /api/admin/usage-summary/` | $O(M \log M)$ | $O(M)$ | $M$ = `QueryLog` rows; supported by B-tree `Meta.indexes` on `search_term`, `queried_at`, and `(company, queried_at)` for fast grouping, distinct company counts, and time-windowed analytics. |
 
 ---
@@ -108,7 +117,6 @@ ORDER BY ql.queried_at DESC;
 
 ## Areas for Further Improvement
 
-- **Full-Text Search / Trigram Indexing:** Add PostgreSQL `pg_trgm` GIN indexes or `tsvector` ranking on `KBEntry.question` and `KBEntry.answer` for sub-millisecond search as the KB grows.
-- **API Key Authentication & Rotation:** Support `X-API-Key` header authentication alongside JWT, plus key rotation and expiration policies.
-- **Rate Limiting & Pagination:** Add DRF throttling per `Company` tier and cursor/limit-offset pagination on `POST /api/kb/query/`.
-- **Idempotency TTL Cleanup:** Schedule periodic cleanup of expired `IdempotencyRecord` rows (e.g., older than 24 hours).
+- **Ranked Full-Text Search:** Add PostgreSQL `SearchVectorField` + `SearchRank` relevance scoring alongside trigram matching.
+- **Per-Tenant Tiered Quotas:** Enforce monthly query quotas and plan-based throttling per `Company` billing tier.
+- **Audit Webhooks:** Emit signed webhook events when usage thresholds or API key rotations occur.

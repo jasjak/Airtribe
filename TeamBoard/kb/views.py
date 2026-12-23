@@ -7,6 +7,7 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -19,6 +20,7 @@ from .serializers import (
     LoginSerializer,
     RegisterSerializer,
 )
+from .signals import _generate_unique_api_key
 
 
 def _canonical_request_hash(data) -> str:
@@ -27,14 +29,36 @@ def _canonical_request_hash(data) -> str:
     return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
 
 
-def _execute_with_idempotency(request, scope: str, endpoint: str, handler):
-    """
-    Execute a view handler with optional PostgreSQL-backed Idempotency-Key support.
+def _parse_pagination_params(request):
+    """Parse optional limit and offset query parameters for KB search."""
+    raw_limit = request.query_params.get('limit')
+    raw_offset = request.query_params.get('offset')
+    if raw_limit is None and raw_offset is None:
+        return None, None
 
-    If the Idempotency-Key header is omitted, the handler runs directly.
-    If provided, concurrent or repeated requests with the same key and payload
-    return the persisted response; payload mismatches return 409 Conflict.
-    """
+    limit = None
+    offset = 0
+    if raw_limit is not None:
+        try:
+            limit = int(raw_limit)
+        except (TypeError, ValueError):
+            raise ValidationError({'limit': ['limit must be an integer between 1 and 100.']})
+        if limit < 1 or limit > 100:
+            raise ValidationError({'limit': ['limit must be between 1 and 100.']})
+
+    if raw_offset is not None:
+        try:
+            offset = int(raw_offset)
+        except (TypeError, ValueError):
+            raise ValidationError({'offset': ['offset must be a non-negative integer.']})
+        if offset < 0:
+            raise ValidationError({'offset': ['offset must be a non-negative integer.']})
+
+    return limit, offset
+
+
+def _execute_with_idempotency(request, scope: str, endpoint: str, handler):
+    """Execute a handler with optional PostgreSQL-backed Idempotency-Key support."""
     raw_key = request.headers.get('Idempotency-Key')
     if raw_key is None:
         status_code, payload = handler()
@@ -173,6 +197,29 @@ class LoginView(APIView):
         )
 
 
+class RotateAPIKeyView(APIView):
+    def post(self, request):
+        try:
+            company = request.user.company
+        except ObjectDoesNotExist:
+            return Response(
+                {'detail': 'Authenticated user has no associated company profile.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        with transaction.atomic():
+            company.api_key = _generate_unique_api_key()
+            company.save(update_fields=['api_key'])
+
+        return Response(
+            {
+                'company_name': company.company_name,
+                'api_key': company.api_key,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
 class KBQueryView(APIView):
     def post(self, request):
         try:
@@ -182,6 +229,8 @@ class KBQueryView(APIView):
                 {'detail': 'Authenticated user has no associated company profile.'},
                 status=status.HTTP_403_FORBIDDEN,
             )
+
+        limit, offset = _parse_pagination_params(request)
 
         def _handle():
             serializer = KBQuerySerializer(data=request.data)
@@ -203,7 +252,14 @@ class KBQueryView(APIView):
                     results_count=count,
                 )
 
-            results = KBEntryResultSerializer(entries, many=True).data
+            if limit is not None:
+                sliced_entries = entries[offset : offset + limit]
+            elif offset:
+                sliced_entries = entries[offset:]
+            else:
+                sliced_entries = entries
+
+            results = KBEntryResultSerializer(sliced_entries, many=True).data
             return status.HTTP_200_OK, {
                 'search': search_term,
                 'count': count,
